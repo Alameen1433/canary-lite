@@ -4,6 +4,7 @@ use std::{io::Write, net::SocketAddr, path::PathBuf};
 
 use anyhow::{Context, bail};
 use canary_lite::{
+    alert::discord::Webhook,
     config::BaseUrl,
     db::{Db, RevokeOutcome, TokenSummary},
     server,
@@ -55,6 +56,8 @@ enum Command {
         /// Token ID, as shown by `list`
         id: i64,
     },
+    /// Send a test message to the Discord webhook
+    TestAlert,
 }
 
 #[derive(Debug, Args)]
@@ -99,6 +102,11 @@ pub async fn run(cli: Cli, out: &mut impl Write) -> anyhow::Result<()> {
             RevokeOutcome::AlreadyRevoked => writeln!(out, "Token {id} was already revoked")?,
             RevokeOutcome::NotFound => bail!("there is no token with ID {id}"),
         },
+        Command::TestAlert => {
+            let message = "Test alert from canary-lite: the webhook works.";
+            Webhook::from_env()?.send(message).await?;
+            writeln!(out, "Test alert sent")?;
+        }
     }
     Ok(())
 }
