@@ -1,0 +1,17 @@
+services:
+  canary:
+    build: .
+    init: true # forwards stop signals, so `docker compose down` is quick
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      # Reachable from this machine only. See "Going public" in the README.
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  data:

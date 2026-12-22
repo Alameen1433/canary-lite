@@ -1,0 +1,6 @@
+# Ignore everything except what the build needs, so secrets cannot slip in.
+*
+!Cargo.toml
+!Cargo.lock
+!src
+!migrations
