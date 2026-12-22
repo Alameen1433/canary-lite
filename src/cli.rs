@@ -11,6 +11,7 @@ use canary_lite::{
     token::{Note, Secret},
 };
 use clap::{Args, Parser, Subcommand};
+use futures_util::TryStreamExt;
 use ipnet::IpNet;
 use jiff::Timestamp;
 use tokio::net::TcpListener;
@@ -54,6 +55,11 @@ enum Command {
     List {
         #[command(flatten)]
         url: UrlArgs,
+    },
+    /// Show all stored visits to a token, newest first
+    Hits {
+        /// Token ID, as shown by `list`
+        id: i64,
     },
     /// Stop a token from recording hits and sending alerts
     Revoke {
@@ -109,6 +115,7 @@ pub async fn run(cli: Cli, out: &mut impl Write) -> anyhow::Result<()> {
             writeln!(out, "{}", url.base_url.token_url(&secret))?;
         }
         Command::List { url } => print_tokens(out, &db.list_tokens().await?, &url.base_url)?,
+        Command::Hits { id } => print_hits(out, &db, id).await?,
         Command::Revoke { id } => match db.revoke_token(id, now).await? {
             RevokeOutcome::Revoked => writeln!(out, "Revoked token {id}")?,
             RevokeOutcome::AlreadyRevoked => writeln!(out, "Token {id} was already revoked")?,
@@ -119,6 +126,36 @@ pub async fn run(cli: Cli, out: &mut impl Write) -> anyhow::Result<()> {
             Webhook::from_env()?.send(message).await?;
             writeln!(out, "Test alert sent")?;
         }
+    }
+    Ok(())
+}
+
+async fn print_hits(out: &mut impl Write, db: &Db, id: i64) -> anyhow::Result<()> {
+    let Some(overflow) = db.overflow_total(id).await? else {
+        bail!("there is no token with ID {id}");
+    };
+
+    let mut hits = db.list_hits(id);
+    let mut count = 0_u64;
+    while let Some(hit) = hits.try_next().await? {
+        if count == 0 {
+            writeln!(out, "Time (UTC)               IP address       User agent")?;
+        }
+        // Quote visitor-controlled text so control characters cannot affect the terminal.
+        let agent = match hit.user_agent {
+            Some(value) => format!("{value:?}"),
+            None => "-".to_owned(),
+        };
+        writeln!(out, "{}  {:<15}  {agent}", format_time(hit.hit_at)?, hit.ip)?;
+        count += 1;
+    }
+    if count == 0 {
+        writeln!(out, "No stored hits for token {id}")?;
+    } else {
+        writeln!(out, "Token {id}: {count} stored")?;
+    }
+    if overflow > 0 {
+        writeln!(out, "{overflow} over the storage limit (counted only)")?;
     }
     Ok(())
 }

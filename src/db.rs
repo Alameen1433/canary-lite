@@ -5,6 +5,7 @@
 
 use std::{net::IpAddr, path::Path, time::Duration};
 
+use futures_util::Stream;
 use sqlx::{
     SqlitePool,
     sqlite::{SqliteConnectOptions, SqliteJournalMode},
@@ -43,6 +44,14 @@ pub struct TokenSummary {
     /// Hits that were counted but not stored because of the per-minute limit.
     pub overflow_total: i64,
     pub last_hit_at: Option<i64>,
+}
+
+/// One stored visit, including hits already reported to Discord.
+#[derive(Debug, sqlx::FromRow)]
+pub struct Hit {
+    pub hit_at: i64,
+    pub ip: String,
+    pub user_agent: Option<String>,
 }
 
 /// One alert waiting to be sent, covering every unreported hit on a token.
@@ -114,6 +123,24 @@ impl Db {
         )
         .fetch_all(&self.pool)
         .await
+    }
+
+    /// Returns the number of visits counted but never stored, or None for an unknown ID.
+    pub async fn overflow_total(&self, id: i64) -> sqlx::Result<Option<i64>> {
+        sqlx::query_scalar("SELECT overflow_total FROM tokens WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+    }
+
+    /// Streams stored visits newest first, including those of revoked tokens.
+    pub fn list_hits(&self, id: i64) -> impl Stream<Item = sqlx::Result<Hit>> + Unpin + '_ {
+        sqlx::query_as(
+            "SELECT hit_at, ip, user_agent FROM hits
+             WHERE token_id = ? ORDER BY hit_at DESC, id DESC",
+        )
+        .bind(id)
+        .fetch(&self.pool)
     }
 
     /// Revokes a token but keeps it, and its hits, for the record.

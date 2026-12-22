@@ -23,12 +23,18 @@ docker compose exec canary canary-lite test-alert
 ```sh
 docker compose exec canary canary-lite create --note "AWS keys file on the NAS"
 docker compose exec canary canary-lite list
+docker compose exec canary canary-lite hits 1
 docker compose exec canary canary-lite revoke 1
 ```
 
 `create` prints the URL to plant. Opening it shows an ordinary "404 Not Found"
 page, the same one as every other address on the server. Revoking a token keeps
 its history but ignores later visits.
+
+Use the ID from `list` with `canary-lite hits <id>` to see every stored visit,
+newest first. Each row shows the UTC time, IP address and user agent (`-` if
+absent). Expired visits are gone. Visits over the storage limit appear only
+as a total.
 
 Don't paste a token URL into a chat app: its link preview may set off the token.
 

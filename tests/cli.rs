@@ -91,3 +91,80 @@ async fn test_alert_failures_exit_with_an_error_and_hide_the_url() {
         assert!(!stderr.contains("webhook-secret"), "{stderr}");
     }
 }
+
+async fn create_token(db: &Db) -> i64 {
+    db.create_token(&Secret::generate().unwrap(), &"wiki".parse().unwrap(), 0)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn hits_shows_only_the_selected_tokens_history_even_after_revocation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.db");
+    let db = Db::open(&path).await.unwrap();
+    let id = create_token(&db).await;
+    let other = create_token(&db).await;
+    let ip = "192.0.2.1".parse().unwrap();
+    db.record_hit(other, ip, Some("other"), 90).await.unwrap();
+    db.record_hit(id, ip, None, 60).await.unwrap();
+    db.record_hit(id, "::1".parse().unwrap(), Some("client\x1b[2J"), 60)
+        .await
+        .unwrap();
+    db.record_hit(id, ip, Some("earliest"), 1).await.unwrap();
+    db.revoke_token(id, 100).await.unwrap();
+
+    let output = canary(&path, &["hits", &id.to_string()]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let rows: Vec<_> = stdout
+        .lines()
+        .filter(|line| line.contains(" UTC "))
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            r#"1970-01-01 00:01:00 UTC ::1 "client\u{1b}[2J""#,
+            "1970-01-01 00:01:00 UTC 192.0.2.1 -",
+            r#"1970-01-01 00:00:01 UTC 192.0.2.1 "earliest""#,
+        ]
+    );
+    assert!(!stdout.contains("other"));
+}
+
+#[tokio::test]
+async fn hits_distinguishes_empty_history_from_an_unknown_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.db");
+    let db = Db::open(&path).await.unwrap();
+    let id = create_token(&db).await;
+
+    let empty = canary(&path, &["hits", &id.to_string()]);
+    assert!(empty.status.success(), "{empty:?}");
+    assert!(String::from_utf8_lossy(&empty.stdout).contains("No stored hits"));
+
+    let unknown = canary(&path, &["hits", "99"]);
+    assert!(!unknown.status.success());
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("there is no token with ID 99"));
+}
+
+#[tokio::test]
+async fn hits_reports_overflow_separately_from_stored_visits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.db");
+    let db = Db::open(&path).await.unwrap();
+    let id = create_token(&db).await;
+    let limit = canary_lite::db::MAX_STORED_HITS_PER_MINUTE;
+    for _ in 0..limit + 2 {
+        db.record_hit(id, "192.0.2.1".parse().unwrap(), None, 1)
+            .await
+            .unwrap();
+    }
+
+    let output = canary(&path, &["hits", &id.to_string()]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(stdout.matches("192.0.2.1").count(), limit as usize);
+    assert!(stdout.contains("2 over the storage limit"));
+}
