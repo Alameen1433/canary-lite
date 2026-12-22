@@ -7,5 +7,6 @@ pub mod alert;
 pub mod client_ip;
 pub mod config;
 pub mod db;
+pub mod retention;
 pub mod server;
 pub mod token;

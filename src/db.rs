@@ -243,6 +243,16 @@ impl Db {
         .await?;
         transaction.commit().await
     }
+
+    /// Deletes hits from before `cutoff`, even if they were never reported,
+    /// and returns how many there were.
+    pub async fn delete_hits_before(&self, cutoff: i64) -> sqlx::Result<u64> {
+        let result = sqlx::query("DELETE FROM hits WHERE hit_at < ?")
+            .bind(cutoff)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected())
+    }
 }
 
 #[cfg(test)]
@@ -370,6 +380,18 @@ mod tests {
         let token = &db.list_tokens().await.unwrap()[0];
         assert_eq!(token.stored_hits, MAX_STORED_HITS_PER_MINUTE);
         assert_eq!(token.overflow_total, 30 - MAX_STORED_HITS_PER_MINUTE);
+    }
+
+    #[tokio::test]
+    async fn only_hits_from_before_the_cutoff_are_deleted() {
+        let (_dir, db) = temp_db().await;
+        let (id, _) = add_token(&db).await;
+        for now in [99, 100, 101] {
+            db.record_hit(id, IP, None, now).await.unwrap();
+        }
+
+        assert_eq!(db.delete_hits_before(100).await.unwrap(), 1);
+        assert_eq!(db.list_tokens().await.unwrap()[0].stored_hits, 2);
     }
 
     /// Two separate pools on one file stand in for the server and the CLI.

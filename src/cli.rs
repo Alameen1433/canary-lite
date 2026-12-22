@@ -7,7 +7,7 @@ use canary_lite::{
     alert::{self, discord::Webhook},
     config::BaseUrl,
     db::{Db, RevokeOutcome, TokenSummary},
-    server,
+    retention, server,
     token::{Note, Secret},
 };
 use clap::{Args, Parser, Subcommand};
@@ -37,6 +37,10 @@ enum Command {
         /// Comma-separated proxy ranges allowed to set X-Forwarded-For, such as 10.0.0.0/8
         #[arg(long, env = "TRUSTED_PROXIES", value_delimiter = ',')]
         trusted_proxies: Vec<IpNet>,
+        /// Delete hits after this many days
+        #[arg(long, env = "HIT_RETENTION_DAYS", default_value_t = 90,
+              value_parser = clap::value_parser!(u32).range(1..))]
+        hit_retention_days: u32,
     },
     /// Create a token and print its URL
     Create {
@@ -78,6 +82,7 @@ pub async fn run(cli: Cli, out: &mut impl Write) -> anyhow::Result<()> {
         Command::Serve {
             bind,
             trusted_proxies,
+            hit_retention_days,
         } => {
             // The level is fixed on purpose: the debug and trace output of the
             // HTTP libraries can include request paths, which contain secrets.
@@ -89,11 +94,12 @@ pub async fn run(cli: Cli, out: &mut impl Write) -> anyhow::Result<()> {
                 .await
                 .with_context(|| format!("could not listen on {bind}"))?;
             tracing::info!("listening on {}", listener.local_addr()?);
-            // `select!` runs both in this task, so if the alert worker ever
+            // `select!` runs all three in this task, so if the alert worker ever
             // panicked the whole server would stop rather than go silent.
             tokio::select! {
                 result = server::serve(listener, db.clone(), trusted_proxies) => result?,
-                never = alert::run(db, webhook) => never,
+                never = alert::run(db.clone(), webhook) => never,
+                never = retention::run(db, hit_retention_days) => never,
             }
         }
         Command::Create { note, url } => {
