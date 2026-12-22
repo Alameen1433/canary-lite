@@ -5,7 +5,6 @@
 
 use std::{net::IpAddr, path::Path, time::Duration};
 
-use futures_util::Stream;
 use sqlx::{
     SqlitePool,
     sqlite::{SqliteConnectOptions, SqliteJournalMode},
@@ -16,6 +15,9 @@ use crate::token::{Note, Secret};
 /// How many hits a token may store in any 60-second window. Without a limit,
 /// anyone holding a token URL could fill the disk.
 pub const MAX_STORED_HITS_PER_MINUTE: i64 = 10;
+
+/// How many hits [`Db::list_hits`] returns at a time.
+pub const HITS_PAGE_SIZE: i64 = 100;
 
 /// After an alert about a token, further hits are saved up for this long.
 pub const ALERT_COOLDOWN_SECONDS: i64 = 300;
@@ -49,6 +51,7 @@ pub struct TokenSummary {
 /// One stored visit, including hits already reported to Discord.
 #[derive(Debug, sqlx::FromRow)]
 pub struct Hit {
+    pub id: i64,
     pub hit_at: i64,
     pub ip: String,
     pub user_agent: Option<String>,
@@ -133,14 +136,24 @@ impl Db {
             .await
     }
 
-    /// Streams stored visits newest first, including those of revoked tokens.
-    pub fn list_hits(&self, id: i64) -> impl Stream<Item = sqlx::Result<Hit>> + Unpin + '_ {
+    /// Returns one page of stored visits, newest first, including those of
+    /// revoked tokens. Pass the last hit of a page as `after` to get the next.
+    pub async fn list_hits(&self, token_id: i64, after: Option<&Hit>) -> sqlx::Result<Vec<Hit>> {
+        // Pages rather than one long read: a read left open, such as by a
+        // paused pager, stops SQLite from cleaning up its WAL file.
+        let (hit_at, id) = after.map_or((i64::MAX, i64::MAX), |hit| (hit.hit_at, hit.id));
         sqlx::query_as(
-            "SELECT hit_at, ip, user_agent FROM hits
-             WHERE token_id = ? ORDER BY hit_at DESC, id DESC",
+            "SELECT id, hit_at, ip, user_agent FROM hits
+             WHERE token_id = ? AND (hit_at, id) < (?, ?)
+             ORDER BY hit_at DESC, id DESC
+             LIMIT ?",
         )
+        .bind(token_id)
+        .bind(hit_at)
         .bind(id)
-        .fetch(&self.pool)
+        .bind(HITS_PAGE_SIZE)
+        .fetch_all(&self.pool)
+        .await
     }
 
     /// Revokes a token but keeps it, and its hits, for the record.

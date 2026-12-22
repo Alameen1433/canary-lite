@@ -11,7 +11,6 @@ use canary_lite::{
     token::{Note, Secret},
 };
 use clap::{Args, Parser, Subcommand};
-use futures_util::TryStreamExt;
 use ipnet::IpNet;
 use jiff::Timestamp;
 use tokio::net::TcpListener;
@@ -135,19 +134,27 @@ async fn print_hits(out: &mut impl Write, db: &Db, id: i64) -> anyhow::Result<()
         bail!("there is no token with ID {id}");
     };
 
-    let mut hits = db.list_hits(id);
-    let mut count = 0_u64;
-    while let Some(hit) = hits.try_next().await? {
-        if count == 0 {
-            writeln!(out, "Time (UTC)               IP address       User agent")?;
+    let mut page = db.list_hits(id, None).await?;
+    let mut count = 0;
+    if !page.is_empty() {
+        // 39 characters fits the longest IPv6 address.
+        writeln!(
+            out,
+            "{:<23}  {:<39}  User agent",
+            "Time (UTC)", "IP address"
+        )?;
+    }
+    while let Some(last) = page.last() {
+        for hit in &page {
+            // Quote visitor-controlled text so control characters cannot affect the terminal.
+            let agent = match &hit.user_agent {
+                Some(value) => format!("{value:?}"),
+                None => "-".to_owned(),
+            };
+            writeln!(out, "{}  {:<39}  {agent}", format_time(hit.hit_at)?, hit.ip)?;
         }
-        // Quote visitor-controlled text so control characters cannot affect the terminal.
-        let agent = match hit.user_agent {
-            Some(value) => format!("{value:?}"),
-            None => "-".to_owned(),
-        };
-        writeln!(out, "{}  {:<15}  {agent}", format_time(hit.hit_at)?, hit.ip)?;
-        count += 1;
+        count += page.len();
+        page = db.list_hits(id, Some(last)).await?;
     }
     if count == 0 {
         writeln!(out, "No stored hits for token {id}")?;
