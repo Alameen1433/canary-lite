@@ -1,0 +1,123 @@
+# canary-lite
+
+A minimal self-hosted canary token server, written in Rust.
+
+A canary token is a unique URL that nobody has a reason to open. Plant one
+somewhere private, such as a password file, a wiki page or a backup. If it is
+ever opened, someone is looking where they shouldn't, and you get a Discord
+alert with the time, IP address and user agent.
+
+## Setup
+
+You need Docker with Compose, and a Discord webhook (Channel settings >
+Integrations > Webhooks).
+
+```sh
+cp .env.example .env    # then set DISCORD_WEBHOOK_URL
+docker compose up -d    # the first build takes several minutes
+docker compose exec canary canary-lite test-alert
+```
+
+## Usage
+
+```sh
+docker compose exec canary canary-lite create --note "AWS keys file on the NAS"
+docker compose exec canary canary-lite list
+docker compose exec canary canary-lite revoke 1
+```
+
+`create` prints the URL to plant. Opening it shows an ordinary "404 Not Found"
+page, the same one as every other address on the server. Revoking a token keeps
+its history but ignores later visits.
+
+Don't paste a token URL into a chat app: its link preview may set off the token.
+
+### Settings
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DISCORD_WEBHOOK_URL` | required | Where alerts go. Treat it like a password |
+| `BASE_URL` | required | Public address, used to print token URLs |
+| `TRUSTED_PROXIES` | none | Address ranges allowed to set `X-Forwarded-For` |
+| `HIT_RETENTION_DAYS` | `90` | How long hits are kept |
+| `BIND_ADDRESS` | `127.0.0.1:8080` | Address to listen on (the image uses `0.0.0.0:8080`) |
+| `DATABASE_PATH` | `canary.db` | SQLite file (the image uses `/data/canary.db`) |
+
+### Going public
+
+Compose publishes the server on `127.0.0.1:8080` only. To expose it, run a
+reverse proxy such as Caddy or nginx on the same machine to provide HTTPS, and
+have it set `X-Forwarded-For`. Then:
+
+1. Set `BASE_URL` to the public `https://` address.
+2. Find the range the proxy's connections appear to come from:
+   `docker network inspect canary-lite_default`, under "Subnet".
+3. Set `TRUSTED_PROXIES` to that range and run `docker compose up -d`.
+
+Keep port 8080 itself private when you do this. Anyone who can reach it
+directly through a trusted range can fake their IP address.
+
+**Rootless Podman** makes every visitor appear to have the container network's
+own address, so use the setup above if you want real IPs there.
+
+## How alerts behave
+
+- The first hit on a token alerts within about a second.
+- Further hits on that token are held for 5 minutes, then sent as one summary.
+- At most 20 alerts are sent per minute overall. Extra ones wait their turn.
+- Failed alerts are retried until Discord accepts them, including after a
+  restart. A crash at the wrong moment can repeat an alert, but not lose it.
+- Each token stores up to 10 hits per minute. Hits above that are only counted,
+  so nobody can fill your disk.
+
+## Limitations
+
+- Link previewers, scanners and crawlers trigger tokens too. There is no bot
+  filtering.
+- An IP address may belong to a VPN, a proxy or a shared network. It is a clue,
+  not an identity.
+- Token URLs are stored unencrypted so that `list` can show them. Anyone who can
+  read the database can see your tokens and hits.
+- Opening an active token writes to the database before replying. Someone
+  measuring response times very carefully might notice.
+- There is no protection against floods of traffic beyond the limits above.
+  Leave that to the reverse proxy.
+- An alert that can't be delivered before its hits expire is deleted with them.
+
+## Privacy
+
+Each hit stores an IP address, a user agent and the time. In many places,
+including the EU, an IP address counts as personal data, so you may have legal
+duties as the operator.
+
+- Hits are deleted after `HIT_RETENTION_DAYS`, checked hourly. Backups are not.
+- Alerts copy the same details to Discord, where this setting has no effect.
+- The application's logs contain token IDs only, never IP addresses, token URLs
+  or request paths. Your reverse proxy probably does log these.
+
+## Development
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+To run it without Docker, set the variables above and use `cargo run -- serve`.
+The binary does not read `.env` itself.
+
+| File | Contents |
+|---|---|
+| `src/cli.rs` | Commands and settings |
+| `src/server.rs` | The HTTP handler |
+| `src/client_ip.rs` | `X-Forwarded-For` rules |
+| `src/db.rs` | All SQL, including which alert is due next |
+| `src/alert/` | Alert worker and Discord client |
+| `src/retention.rs` | Deletes old hits |
+| `src/token.rs` | Token secrets and notes |
+
+## Credit
+
+The idea comes from [Canarytokens](https://canarytokens.org) by Thinkst, which
+offers many more token types and a free hosted service. This is a small,
+independent learning project that is not affiliated with Thinkst.
