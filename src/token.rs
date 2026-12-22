@@ -44,6 +44,15 @@ impl fmt::Debug for Secret {
     }
 }
 
+/// How a token is delivered to whoever finds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
+#[sqlx(rename_all = "lowercase")]
+pub enum TokenKind {
+    Url,
+    /// A Word document that requests the URL when opened.
+    Docx,
+}
+
 /// A reminder of where a token was planted: one line of limited length.
 ///
 /// A `Note` can only be built by parsing, so any function that receives one

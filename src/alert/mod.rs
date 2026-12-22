@@ -72,7 +72,7 @@ fn message(alert: &DueAlert) -> String {
         escape(&alert.note),
         alert.hit_at,
         escape(&alert.ip),
-        Visitor::guess(alert.user_agent.as_deref()),
+        Visitor::guess(alert.kind, alert.user_agent.as_deref()),
         escape(user_agent),
     );
     let hits = alert.stored + alert.overflow;

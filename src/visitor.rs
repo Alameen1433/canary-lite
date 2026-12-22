@@ -5,8 +5,12 @@
 
 use std::fmt;
 
+use crate::token::TokenKind;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Visitor {
+    /// Whatever opened a document token fetched the picture hidden in it.
+    Document,
     /// A service fetching a preview of a link somebody posted.
     LinkPreview(&'static str),
     /// A crawler, security scanner, command-line tool or script.
@@ -60,7 +64,12 @@ const AUTOMATED: &[&str] = &[
 ];
 
 impl Visitor {
-    pub fn guess(user_agent: Option<&str>) -> Self {
+    pub fn guess(kind: TokenKind, user_agent: Option<&str>) -> Self {
+        // Office programs name the library they download with, such as curl,
+        // which would look like a script.
+        if kind == TokenKind::Docx {
+            return Self::Document;
+        }
         let agent = user_agent.unwrap_or_default().to_ascii_lowercase();
         if let Some((_, service)) = LINK_PREVIEWS.iter().find(|(text, _)| agent.contains(text)) {
             Self::LinkPreview(service)
@@ -79,6 +88,7 @@ impl Visitor {
 impl fmt::Display for Visitor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Document => f.write_str("document opened"),
             Self::LinkPreview(service) => write!(f, "link preview ({service})"),
             Self::Automated => f.write_str("scanner or script"),
             Self::Browser => f.write_str("browser"),
@@ -129,8 +139,15 @@ mod tests {
             ),
             ("something else", Unknown),
         ] {
-            assert_eq!(Visitor::guess(Some(agent)), expected, "{agent}");
+            assert_eq!(
+                Visitor::guess(TokenKind::Url, Some(agent)),
+                expected,
+                "{agent}"
+            );
         }
-        assert_eq!(Visitor::guess(None), Unknown);
+        assert_eq!(Visitor::guess(TokenKind::Url, None), Unknown);
+        // What ONLYOFFICE 10 sends when a person opens a document.
+        let onlyoffice = Some("curl/8.24.0");
+        assert_eq!(Visitor::guess(TokenKind::Docx, onlyoffice), Document);
     }
 }

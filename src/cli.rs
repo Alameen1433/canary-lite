@@ -1,14 +1,18 @@
 //! Command-line interface.
 
-use std::{io::Write, net::SocketAddr, path::PathBuf};
+use std::{
+    io::{IsTerminal, Write, stdout},
+    net::SocketAddr,
+    path::PathBuf,
+};
 
 use anyhow::{Context, bail};
 use canary_lite::{
     alert::{self, discord::Webhook},
     config::BaseUrl,
     db::{Db, RevokeOutcome, TokenSummary},
-    retention, server,
-    token::{Note, Secret},
+    docx, retention, server,
+    token::{Note, Secret, TokenKind},
     visitor::Visitor,
 };
 use clap::{Args, Parser, Subcommand};
@@ -48,6 +52,9 @@ enum Command {
         /// Where you are planting the token
         #[arg(long)]
         note: Note,
+        /// Write a Word document that triggers the token when opened to standard output
+        #[arg(long)]
+        docx: bool,
         #[command(flatten)]
         url: UrlArgs,
     },
@@ -108,11 +115,24 @@ pub async fn run(cli: Cli, out: &mut impl Write) -> anyhow::Result<()> {
                 never = retention::run(db, hit_retention_days) => never,
             }
         }
-        Command::Create { note, url } => {
+        Command::Create { note, docx, url } => {
+            if docx && stdout().is_terminal() {
+                bail!("--docx writes a file, so add something like `> report.docx`");
+            }
             let secret = Secret::generate().context("could not generate a secret")?;
-            let id = db.create_token(&secret, &note, now).await?;
-            writeln!(out, "Created token {id}")?;
-            writeln!(out, "{}", url.base_url.token_url(&secret))?;
+            let token_url = url.base_url.token_url(&secret);
+            if docx {
+                let document = docx::build(&token_url)?;
+                let id = db
+                    .create_token(TokenKind::Docx, &secret, &note, now)
+                    .await?;
+                out.write_all(&document)?;
+                eprintln!("Created document token {id}");
+            } else {
+                let id = db.create_token(TokenKind::Url, &secret, &note, now).await?;
+                writeln!(out, "Created token {id}")?;
+                writeln!(out, "{token_url}")?;
+            }
         }
         Command::List { url } => print_tokens(out, &db.list_tokens().await?, &url.base_url)?,
         Command::Hits { id } => print_hits(out, &db, id).await?,
@@ -131,7 +151,7 @@ pub async fn run(cli: Cli, out: &mut impl Write) -> anyhow::Result<()> {
 }
 
 async fn print_hits(out: &mut impl Write, db: &Db, id: i64) -> anyhow::Result<()> {
-    let Some(overflow) = db.overflow_total(id).await? else {
+    let Some((kind, overflow)) = db.kind_and_overflow(id).await? else {
         bail!("there is no token with ID {id}");
     };
 
@@ -152,7 +172,7 @@ async fn print_hits(out: &mut impl Write, db: &Db, id: i64) -> anyhow::Result<()
                 Some(value) => format!("{value:?}"),
                 None => "-".to_owned(),
             };
-            let visitor = Visitor::guess(hit.user_agent.as_deref());
+            let visitor = Visitor::guess(kind, hit.user_agent.as_deref());
             let time = format_time(hit.hit_at)?;
             writeln!(out, "{time}  {:<39}  {visitor}: {agent}", hit.ip)?;
         }
@@ -190,6 +210,11 @@ fn print_tokens(
         };
         writeln!(out, "#{} {}", token.id, token.note)?;
         writeln!(out, "  url       {}", base_url.token_url(&token.secret))?;
+        let kind = match token.kind {
+            TokenKind::Url => "link",
+            TokenKind::Docx => "Word document",
+        };
+        writeln!(out, "  type      {kind}")?;
         writeln!(out, "  status    {status}")?;
         writeln!(out, "  created   {}", format_time(token.created_at)?)?;
         writeln!(

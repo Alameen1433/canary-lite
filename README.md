@@ -5,7 +5,8 @@ A minimal self-hosted canary token server, written in Rust.
 A canary token is a unique URL that nobody has a reason to open. Plant one
 somewhere private, such as a password file, a wiki page or a backup. If it is
 ever opened, someone is looking where they shouldn't, and you get a Discord
-alert with the time, IP address and user agent.
+alert with the time, IP address and user agent. A token can also be a Word
+document that sets off the alert when it is opened.
 
 ## Setup
 
@@ -37,6 +38,26 @@ user agent (`-` if absent). Expired visits are gone. Visits over the storage
 limit appear only as a total.
 
 Don't paste a token URL into a chat app: its link preview may set off the token.
+
+### Document tokens
+
+```sh
+docker compose exec -T canary canary-lite create --docx --note "HR folder" > salaries.docx
+```
+
+This writes a Word document containing an almost invisible picture that has to
+be fetched from the token URL. Opening the document is enough: nobody has to
+click anything. The `-T` matters, because without it Docker may corrupt the file.
+
+| Program | Result |
+|---|---|
+| ONLYOFFICE 10 on Linux | Alerts on opening, with no warning |
+| Microsoft Word | Not tested. Protected View is expected to block it until editing is enabled |
+| LibreOffice, Google Docs, phone previews | Not tested |
+
+Edit the text to suit the place you plant it, then test the edited copy: some
+programs replace the linked picture with an embedded one when saving. Anyone who
+inspects the file can find the URL.
 
 ### Settings
 
@@ -121,6 +142,7 @@ The binary does not read `.env` itself.
 | `src/db.rs` | All SQL, including which alert is due next |
 | `src/alert/` | Alert worker and Discord client |
 | `src/retention.rs` | Deletes old hits |
+| `src/docx.rs`, `src/docx/` | Builds document tokens |
 | `src/token.rs` | Token secrets and notes |
 | `src/visitor.rs` | Guesses the kind of visitor |
 

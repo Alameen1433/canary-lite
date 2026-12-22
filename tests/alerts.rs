@@ -8,7 +8,7 @@ use std::{net::IpAddr, path::PathBuf, time::Duration};
 use canary_lite::{
     alert::{self, discord::Webhook, send_next},
     db::{ALERT_COOLDOWN_SECONDS, Db, MAX_ALERTS_PER_MINUTE, MAX_STORED_HITS_PER_MINUTE},
-    token::Secret,
+    token::{Secret, TokenKind},
 };
 use common::{FakeDiscord, Reply};
 use tempfile::TempDir;
@@ -40,7 +40,10 @@ impl Setup {
     async fn add_token(&self, note: &str) -> i64 {
         let secret = Secret::generate().unwrap();
         let note = note.parse().unwrap();
-        self.db.create_token(&secret, &note, 0).await.unwrap()
+        self.db
+            .create_token(TokenKind::Url, &secret, &note, 0)
+            .await
+            .unwrap()
     }
 
     async fn hit(&self, token_id: i64, now: i64) {

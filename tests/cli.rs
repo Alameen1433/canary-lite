@@ -3,11 +3,15 @@
 mod common;
 
 use std::{
+    io::{Cursor, Read},
     path::Path,
     process::{Command, Output},
 };
 
-use canary_lite::{db::Db, token::Secret};
+use canary_lite::{
+    db::Db,
+    token::{Secret, TokenKind},
+};
 use common::FakeDiscord;
 
 fn canary(database: &Path, args: &[&str]) -> Output {
@@ -93,9 +97,14 @@ async fn test_alert_failures_exit_with_an_error_and_hide_the_url() {
 }
 
 async fn create_token(db: &Db) -> i64 {
-    db.create_token(&Secret::generate().unwrap(), &"wiki".parse().unwrap(), 0)
-        .await
-        .unwrap()
+    db.create_token(
+        TokenKind::Url,
+        &Secret::generate().unwrap(),
+        &"wiki".parse().unwrap(),
+        0,
+    )
+    .await
+    .unwrap()
 }
 
 #[tokio::test]
@@ -182,4 +191,30 @@ async fn hits_spanning_several_pages_are_each_shown_once_in_order() {
         .map(|rest| rest.split('.').next().unwrap().parse().unwrap())
         .collect();
     assert_eq!(shown, (0..total).rev().collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn docx_links_to_its_token_without_mentioning_what_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.db");
+
+    let output = canary(&path, &["create", "--docx", "--note", "HR folder"]);
+
+    assert!(output.status.success(), "{output:?}");
+    let mut archive = zip::ZipArchive::new(Cursor::new(output.stdout)).unwrap();
+    let mut content = String::new();
+    for index in 0..archive.len() {
+        let mut file = archive.by_index(index).unwrap();
+        file.read_to_string(&mut content).unwrap();
+    }
+    let secret = content
+        .split("https://example.com/")
+        .nth(1)
+        .and_then(|rest| Secret::parse(rest.split('"').next()?))
+        .expect("the document should link to a token URL");
+    let db = Db::open(&path).await.unwrap();
+    assert!(db.find_active_token(&secret).await.unwrap().is_some());
+    assert_eq!(db.list_tokens().await.unwrap()[0].kind, TokenKind::Docx);
+    assert!(!content.to_lowercase().contains("canary"));
+    assert!(!content.contains("HR folder"));
 }

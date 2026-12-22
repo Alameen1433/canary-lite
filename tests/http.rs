@@ -8,7 +8,11 @@ use std::{
     time::Duration,
 };
 
-use canary_lite::{db::Db, server, token::Secret};
+use canary_lite::{
+    db::Db,
+    server,
+    token::{Secret, TokenKind},
+};
 use reqwest::{Client, Method};
 use sqlx::SqlitePool;
 use tempfile::TempDir;
@@ -59,7 +63,10 @@ impl TestServer {
 async fn add_token(db: &Db) -> (i64, Secret) {
     let secret = Secret::generate().unwrap();
     let note = "test".parse().unwrap();
-    let id = db.create_token(&secret, &note, 0).await.unwrap();
+    let id = db
+        .create_token(TokenKind::Url, &secret, &note, 0)
+        .await
+        .unwrap();
     (id, secret)
 }
 

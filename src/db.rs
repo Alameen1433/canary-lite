@@ -10,7 +10,7 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode},
 };
 
-use crate::token::{Note, Secret};
+use crate::token::{Note, Secret, TokenKind};
 
 /// How many hits a token may store in any 60-second window. Without a limit,
 /// anyone holding a token URL could fill the disk.
@@ -38,6 +38,7 @@ pub struct Db {
 #[derive(Debug, sqlx::FromRow)]
 pub struct TokenSummary {
     pub id: i64,
+    pub kind: TokenKind,
     pub secret: Secret,
     pub note: String,
     pub created_at: i64,
@@ -61,6 +62,7 @@ pub struct Hit {
 #[derive(Debug, sqlx::FromRow)]
 pub struct DueAlert {
     pub token_id: i64,
+    pub kind: TokenKind,
     pub note: String,
     /// How many unreported hits are stored, and how many were only counted.
     pub stored: i64,
@@ -105,19 +107,27 @@ impl Db {
     }
 
     /// Stores a new token and returns its ID.
-    pub async fn create_token(&self, secret: &Secret, note: &Note, now: i64) -> sqlx::Result<i64> {
-        let result = sqlx::query("INSERT INTO tokens (secret, note, created_at) VALUES (?, ?, ?)")
-            .bind(secret)
-            .bind(note.as_str())
-            .bind(now)
-            .execute(&self.pool)
-            .await?;
+    pub async fn create_token(
+        &self,
+        kind: TokenKind,
+        secret: &Secret,
+        note: &Note,
+        now: i64,
+    ) -> sqlx::Result<i64> {
+        let result =
+            sqlx::query("INSERT INTO tokens (kind, secret, note, created_at) VALUES (?, ?, ?, ?)")
+                .bind(kind)
+                .bind(secret)
+                .bind(note.as_str())
+                .bind(now)
+                .execute(&self.pool)
+                .await?;
         Ok(result.last_insert_rowid())
     }
 
     pub async fn list_tokens(&self) -> sqlx::Result<Vec<TokenSummary>> {
         sqlx::query_as(
-            "SELECT t.id, t.secret, t.note, t.created_at, t.revoked_at, t.overflow_total,
+            "SELECT t.id, t.kind, t.secret, t.note, t.created_at, t.revoked_at, t.overflow_total,
                     COUNT(h.id) AS stored_hits, MAX(h.hit_at) AS last_hit_at
              FROM tokens t
              LEFT JOIN hits h ON h.token_id = t.id
@@ -128,9 +138,10 @@ impl Db {
         .await
     }
 
-    /// Returns the number of visits counted but never stored, or None for an unknown ID.
-    pub async fn overflow_total(&self, id: i64) -> sqlx::Result<Option<i64>> {
-        sqlx::query_scalar("SELECT overflow_total FROM tokens WHERE id = ?")
+    /// Returns a token's kind and the number of visits counted but never stored,
+    /// or None for an unknown ID.
+    pub async fn kind_and_overflow(&self, id: i64) -> sqlx::Result<Option<(TokenKind, i64)>> {
+        sqlx::query_as("SELECT kind, overflow_total FROM tokens WHERE id = ?")
             .bind(id)
             .fetch_optional(&self.pool)
             .await
@@ -236,7 +247,7 @@ impl Db {
         // per minute and counting tokens is the same as counting alerts.
         const { assert!(ALERT_COOLDOWN_SECONDS >= 60) };
         sqlx::query_as(
-            "SELECT t.id AS token_id, t.note, t.overflow_unalerted AS overflow,
+            "SELECT t.id AS token_id, t.kind, t.note, t.overflow_unalerted AS overflow,
                     COUNT(pending.id) AS stored,
                     latest.id AS hit_id, latest.hit_at, latest.ip, latest.user_agent
              FROM tokens t
@@ -315,7 +326,10 @@ mod tests {
     async fn add_token(db: &Db) -> (i64, Secret) {
         let secret = Secret::generate().unwrap();
         let note = "test".parse().unwrap();
-        let id = db.create_token(&secret, &note, 0).await.unwrap();
+        let id = db
+            .create_token(TokenKind::Url, &secret, &note, 0)
+            .await
+            .unwrap();
         (id, secret)
     }
 
@@ -455,7 +469,10 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(200)).await;
             write.commit().await.unwrap();
         };
-        let (created, ()) = tokio::join!(cli.create_token(&secret, &note, 0), release_lock);
+        let (created, ()) = tokio::join!(
+            cli.create_token(TokenKind::Url, &secret, &note, 0),
+            release_lock
+        );
 
         assert!(created.is_ok(), "{created:?}");
     }
