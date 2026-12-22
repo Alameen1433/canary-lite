@@ -5,6 +5,7 @@ use std::{
     net::SocketAddr,
     path::PathBuf,
     process::{Child, Command, Stdio},
+    time::Duration,
 };
 
 use canary_lite::{db::Db, server, token::Secret};
@@ -140,6 +141,7 @@ async fn logs_never_contain_secrets_or_paths() {
         Command::new(env!("CARGO_BIN_EXE_canary-lite"))
             .args(["serve", "--bind", "127.0.0.1:0"])
             .env("DATABASE_PATH", &path)
+            .env("DISCORD_WEBHOOK_URL", "http://127.0.0.1:1/webhook-secret")
             .env("RUST_LOG", "trace")
             .stdout(Stdio::piped())
             .spawn()
@@ -152,7 +154,8 @@ async fn logs_never_contain_secrets_or_paths() {
     let get = |path: &str| Client::new().get(format!("http://{address}/{path}")).send();
     get("some-private-path").await.unwrap();
     get(secret.expose()).await.unwrap();
-    // Break the database to cover the error log as well.
+    // Leave time for an alert to fail, then break the database, so both errors are logged.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
     let pool = SqlitePool::connect(path.to_str().unwrap()).await.unwrap();
     sqlx::query("ALTER TABLE hits RENAME TO gone")
         .execute(&pool)
@@ -162,9 +165,10 @@ async fn logs_never_contain_secrets_or_paths() {
     drop(child);
 
     let logs: Vec<String> = lines.map(Result::unwrap).collect();
-    assert_eq!(logs.len(), 2, "expected one hit and one error: {logs:?}");
+    assert!(logs.len() >= 3, "expected a hit and two errors: {logs:?}");
     for line in logs {
         assert!(!line.contains(secret.expose()), "{line}");
         assert!(!line.contains("some-private-path"), "{line}");
+        assert!(!line.contains("webhook-secret"), "{line}");
     }
 }

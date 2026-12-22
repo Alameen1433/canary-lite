@@ -16,6 +16,12 @@ use crate::token::{Note, Secret};
 /// anyone holding a token URL could fill the disk.
 pub const MAX_STORED_HITS_PER_MINUTE: i64 = 10;
 
+/// After an alert about a token, further hits are saved up for this long.
+pub const ALERT_COOLDOWN_SECONDS: i64 = 300;
+
+/// The most alerts sent in any 60-second window, across all tokens.
+pub const MAX_ALERTS_PER_MINUTE: i64 = 20;
+
 /// How long a write waits for another process to release the database.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -37,6 +43,21 @@ pub struct TokenSummary {
     /// Hits that were counted but not stored because of the per-minute limit.
     pub overflow_total: i64,
     pub last_hit_at: Option<i64>,
+}
+
+/// One alert waiting to be sent, covering every unreported hit on a token.
+#[derive(Debug, sqlx::FromRow)]
+pub struct DueAlert {
+    pub token_id: i64,
+    pub note: String,
+    /// How many unreported hits are stored, and how many were only counted.
+    pub stored: i64,
+    pub overflow: i64,
+    /// The token's latest stored hit.
+    pub hit_id: i64,
+    pub hit_at: i64,
+    pub ip: String,
+    pub user_agent: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -164,6 +185,63 @@ impl Db {
         .execute(&self.pool)
         .await?;
         Ok(HitOutcome::Overflowed)
+    }
+
+    /// Finds the most urgent alert to send, if any token is due.
+    ///
+    /// Tokens that have never alerted come first, so a noisy token cannot hold
+    /// up the first alert from another one.
+    pub async fn next_alert(&self, now: i64) -> sqlx::Result<Option<DueAlert>> {
+        // The cooldown is longer than a minute, so a token alerts at most once
+        // per minute and counting tokens is the same as counting alerts.
+        const { assert!(ALERT_COOLDOWN_SECONDS >= 60) };
+        sqlx::query_as(
+            "SELECT t.id AS token_id, t.note, t.overflow_unalerted AS overflow,
+                    COUNT(pending.id) AS stored,
+                    latest.id AS hit_id, latest.hit_at, latest.ip, latest.user_agent
+             FROM tokens t
+             JOIN hits latest ON latest.id = (SELECT MAX(id) FROM hits WHERE token_id = t.id)
+             LEFT JOIN hits pending ON pending.token_id = t.id AND pending.alerted_at IS NULL
+             WHERE (t.last_alert_at IS NULL OR t.last_alert_at <= ?1 - ?2)
+               AND (SELECT COUNT(*) FROM tokens WHERE last_alert_at > ?1 - 60) < ?3
+               AND (t.overflow_unalerted > 0
+                    OR EXISTS (SELECT 1 FROM hits WHERE token_id = t.id AND alerted_at IS NULL))
+             GROUP BY t.id
+             ORDER BY t.last_alert_at NULLS FIRST, MIN(pending.id)
+             LIMIT 1",
+        )
+        .bind(now)
+        .bind(ALERT_COOLDOWN_SECONDS)
+        .bind(MAX_ALERTS_PER_MINUTE)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    /// Marks everything `alert` covered as reported and starts the cooldown.
+    pub async fn mark_alerted(&self, alert: &DueAlert, now: i64) -> sqlx::Result<()> {
+        // Hits may have arrived while the alert was being sent. Limiting this
+        // to what the alert covered leaves those for the next one.
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query(
+            "UPDATE hits SET alerted_at = ?
+             WHERE token_id = ? AND id <= ? AND alerted_at IS NULL",
+        )
+        .bind(now)
+        .bind(alert.token_id)
+        .bind(alert.hit_id)
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            "UPDATE tokens
+             SET last_alert_at = ?, overflow_unalerted = overflow_unalerted - ?
+             WHERE id = ?",
+        )
+        .bind(now)
+        .bind(alert.overflow)
+        .bind(alert.token_id)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await
     }
 }
 

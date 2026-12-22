@@ -4,7 +4,7 @@ use std::{io::Write, net::SocketAddr, path::PathBuf};
 
 use anyhow::{Context, bail};
 use canary_lite::{
-    alert::discord::Webhook,
+    alert::{self, discord::Webhook},
     config::BaseUrl,
     db::{Db, RevokeOutcome, TokenSummary},
     server,
@@ -84,11 +84,17 @@ pub async fn run(cli: Cli, out: &mut impl Write) -> anyhow::Result<()> {
             tracing_subscriber::fmt()
                 .with_max_level(tracing::Level::INFO)
                 .init();
+            let webhook = Webhook::from_env()?;
             let listener = TcpListener::bind(bind)
                 .await
                 .with_context(|| format!("could not listen on {bind}"))?;
             tracing::info!("listening on {}", listener.local_addr()?);
-            server::serve(listener, db, trusted_proxies).await?;
+            // `select!` runs both in this task, so if the alert worker ever
+            // panicked the whole server would stop rather than go silent.
+            tokio::select! {
+                result = server::serve(listener, db.clone(), trusted_proxies) => result?,
+                never = alert::run(db, webhook) => never,
+            }
         }
         Command::Create { note, url } => {
             let secret = Secret::generate().context("could not generate a secret")?;
