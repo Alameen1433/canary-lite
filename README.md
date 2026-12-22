@@ -121,3 +121,7 @@ The binary does not read `.env` itself.
 The idea comes from [Canarytokens](https://canarytokens.org) by Thinkst, which
 offers many more token types and a free hosted service. This is a small,
 independent learning project that is not affiliated with Thinkst.
+
+## Licence
+
+[MIT](LICENSE)

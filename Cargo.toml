@@ -3,6 +3,7 @@ name = "canary-lite"
 description = "A minimal self-hosted canary token server"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 publish = false
 
 [lints.rust]
