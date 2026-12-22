@@ -9,6 +9,7 @@ use canary_lite::{
     db::{Db, RevokeOutcome, TokenSummary},
     retention, server,
     token::{Note, Secret},
+    visitor::Visitor,
 };
 use clap::{Args, Parser, Subcommand};
 use ipnet::IpNet;
@@ -140,7 +141,7 @@ async fn print_hits(out: &mut impl Write, db: &Db, id: i64) -> anyhow::Result<()
         // 39 characters fits the longest IPv6 address.
         writeln!(
             out,
-            "{:<23}  {:<39}  User agent",
+            "{:<23}  {:<39}  Likely visitor: user agent",
             "Time (UTC)", "IP address"
         )?;
     }
@@ -151,7 +152,9 @@ async fn print_hits(out: &mut impl Write, db: &Db, id: i64) -> anyhow::Result<()
                 Some(value) => format!("{value:?}"),
                 None => "-".to_owned(),
             };
-            writeln!(out, "{}  {:<39}  {agent}", format_time(hit.hit_at)?, hit.ip)?;
+            let visitor = Visitor::guess(hit.user_agent.as_deref());
+            let time = format_time(hit.hit_at)?;
+            writeln!(out, "{time}  {:<39}  {visitor}: {agent}", hit.ip)?;
         }
         count += page.len();
         page = db.list_hits(id, Some(last)).await?;

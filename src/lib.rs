@@ -10,3 +10,4 @@ pub mod db;
 pub mod retention;
 pub mod server;
 pub mod token;
+pub mod visitor;

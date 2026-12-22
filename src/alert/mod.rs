@@ -12,7 +12,10 @@ use std::time::Duration;
 use jiff::Timestamp;
 use tokio::time::sleep;
 
-use crate::db::{Db, DueAlert};
+use crate::{
+    db::{Db, DueAlert},
+    visitor::Visitor,
+};
 use discord::{Webhook, WebhookError, escape};
 
 // shortcut: polls once a second, use a wake-up signal if that ever costs too much.
@@ -64,11 +67,12 @@ pub async fn send_next(db: &Db, webhook: &Webhook, now: i64) -> Result<bool, Ale
 fn message(alert: &DueAlert) -> String {
     let user_agent = alert.user_agent.as_deref().unwrap_or("none");
     let mut text = format!(
-        "**Canary token {} was hit**\nPlanted: {}\nTime: <t:{}:F>\nIP: {}\nUser agent: {}",
+        "**Canary token {} was hit**\nPlanted: {}\nTime: <t:{}:F>\nIP: {}\nLikely: {}\nUser agent: {}",
         alert.token_id,
         escape(&alert.note),
         alert.hit_at,
         escape(&alert.ip),
+        Visitor::guess(alert.user_agent.as_deref()),
         escape(user_agent),
     );
     let hits = alert.stored + alert.overflow;

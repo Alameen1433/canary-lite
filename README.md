@@ -32,9 +32,9 @@ page, the same one as every other address on the server. Revoking a token keeps
 its history but ignores later visits.
 
 Use the ID from `list` with `canary-lite hits <id>` to see every stored visit,
-newest first. Each row shows the UTC time, IP address and user agent (`-` if
-absent). Expired visits are gone. Visits over the storage limit appear only
-as a total.
+newest first. Each row shows the UTC time, IP address, likely kind of visitor and
+user agent (`-` if absent). Expired visits are gone. Visits over the storage
+limit appear only as a total.
 
 Don't paste a token URL into a chat app: its link preview may set off the token.
 
@@ -78,8 +78,9 @@ own address, so use the setup above if you want real IPs there.
 
 ## Limitations
 
-- Link previewers, scanners and crawlers trigger tokens too. There is no bot
-  filtering.
+- Link previewers, scanners and crawlers trigger tokens too. Alerts say what kind
+  of visitor it probably was, but user agents are easy to fake, so this is only a
+  hint. No visit is ever ignored because of it.
 - An IP address may belong to a VPN, a proxy or a shared network. It is a clue,
   not an identity.
 - Token URLs are stored unencrypted so that `list` can show them. Anyone who can
@@ -121,6 +122,7 @@ The binary does not read `.env` itself.
 | `src/alert/` | Alert worker and Discord client |
 | `src/retention.rs` | Deletes old hits |
 | `src/token.rs` | Token secrets and notes |
+| `src/visitor.rs` | Guesses the kind of visitor |
 
 ## Credit
 
