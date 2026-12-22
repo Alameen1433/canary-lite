@@ -1,15 +1,18 @@
 //! Command-line interface.
 
-use std::{io::Write, path::PathBuf};
+use std::{io::Write, net::SocketAddr, path::PathBuf};
 
 use anyhow::{Context, bail};
 use canary_lite::{
     config::BaseUrl,
     db::{Db, RevokeOutcome, TokenSummary},
+    server,
     token::{Note, Secret},
 };
 use clap::{Args, Parser, Subcommand};
+use ipnet::IpNet;
 use jiff::Timestamp;
+use tokio::net::TcpListener;
 
 /// A minimal self-hosted canary token server.
 #[derive(Debug, Parser)]
@@ -25,6 +28,15 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Run the web server
+    Serve {
+        /// Address and port to listen on
+        #[arg(long, env = "BIND_ADDRESS", default_value = "127.0.0.1:8080")]
+        bind: SocketAddr,
+        /// Comma-separated proxy ranges allowed to set X-Forwarded-For, such as 10.0.0.0/8
+        #[arg(long, env = "TRUSTED_PROXIES", value_delimiter = ',')]
+        trusted_proxies: Vec<IpNet>,
+    },
     /// Create a token and print its URL
     Create {
         /// Where you are planting the token
@@ -60,6 +72,21 @@ pub async fn run(cli: Cli, out: &mut impl Write) -> anyhow::Result<()> {
     let now = Timestamp::now().as_second();
 
     match cli.command {
+        Command::Serve {
+            bind,
+            trusted_proxies,
+        } => {
+            // The level is fixed on purpose: the debug and trace output of the
+            // HTTP libraries can include request paths, which contain secrets.
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::INFO)
+                .init();
+            let listener = TcpListener::bind(bind)
+                .await
+                .with_context(|| format!("could not listen on {bind}"))?;
+            tracing::info!("listening on {}", listener.local_addr()?);
+            server::serve(listener, db, trusted_proxies).await?;
+        }
         Command::Create { note, url } => {
             let secret = Secret::generate().context("could not generate a secret")?;
             let id = db.create_token(&secret, &note, now).await?;
