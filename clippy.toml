@@ -1,0 +1,5 @@
+# A panic is how a test fails, so the panic lints only apply to real code.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true

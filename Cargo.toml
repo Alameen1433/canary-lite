@@ -1,0 +1,15 @@
+[package]
+name = "canary-lite"
+description = "A minimal self-hosted canary token server"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"

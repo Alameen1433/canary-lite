@@ -1,0 +1,12 @@
+/target
+
+# Secrets and runtime data
+.env
+*.db
+*.db-shm
+*.db-wal
+
+# Local editor/agent tooling
+/.agents/
+/.claude/
+/skills-lock.json
