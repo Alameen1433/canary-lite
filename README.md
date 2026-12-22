@@ -1,5 +1,7 @@
 # canary-lite
 
+[![CI](https://github.com/Alameen1433/canary-lite/actions/workflows/ci.yml/badge.svg)](https://github.com/Alameen1433/canary-lite/actions/workflows/ci.yml)
+
 A minimal self-hosted canary token server, written in Rust.
 
 A canary token is a unique URL that nobody has a reason to open. Plant one

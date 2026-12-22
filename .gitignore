@@ -6,6 +6,9 @@
 *.db-shm
 *.db-wal
 
+# Generated document tokens contain live URLs
+*.docx
+
 # Local editor/agent tooling
 /.agents/
 /.claude/
