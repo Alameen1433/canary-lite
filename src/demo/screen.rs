@@ -8,7 +8,10 @@ use crossterm::{
     event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     execute, queue,
     style::{Color, Print, ResetColor, SetBackgroundColor, SetForegroundColor},
-    terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{
+        self, BeginSynchronizedUpdate, Clear, ClearType, EndSynchronizedUpdate,
+        EnterAlternateScreen, LeaveAlternateScreen,
+    },
 };
 
 use super::{END, FILES, Visit, globe};
@@ -95,8 +98,10 @@ pub fn play(out: &mut impl Write, visits: &[Visit]) -> io::Result<()> {
         let start = Instant::now();
         let fits = w >= 78 && h >= 23;
         frame.clear();
+        // Terminals that support this show the frame all at once, without flicker.
         queue!(
             frame,
+            BeginSynchronizedUpdate,
             SetBackgroundColor(INK),
             Clear(ClearType::All),
             MoveTo(0, 0)
@@ -110,6 +115,7 @@ pub fn play(out: &mut impl Write, visits: &[Visit]) -> io::Result<()> {
         } else {
             draw(&mut frame, &player, visits, w.min(116), h.min(36))?;
         }
+        queue!(frame, EndSynchronizedUpdate)?;
         screen.0.write_all(&frame)?;
         screen.0.flush()?;
         let ready = player.paused || !fits || event::poll(Duration::from_millis(60))?;
