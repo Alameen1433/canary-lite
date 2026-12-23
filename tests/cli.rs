@@ -218,3 +218,27 @@ async fn docx_links_to_its_token_without_mentioning_what_it_is() {
     assert!(!content.to_lowercase().contains("canary"));
     assert!(!content.contains("HR folder"));
 }
+
+#[test]
+fn demo_is_offline_and_never_opens_the_configured_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("unused.db");
+    let replay = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_canary-lite"))
+            .args(args)
+            .env("DATABASE_PATH", &path)
+            .env_remove("BASE_URL")
+            .env_remove("DISCORD_WEBHOOK_URL")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let transcript = replay(&["demo"]);
+    assert_eq!(transcript, replay(&["demo", "--plain"]));
+    assert!(!path.exists());
+    assert!(!transcript.contains('\x1b'));
+    assert!(transcript.contains("link preview (Slack)"));
+    assert!(transcript.contains("00:03  HELD"));
+    assert!(transcript.contains("10 visits / 6 simulated alerts"));
+}

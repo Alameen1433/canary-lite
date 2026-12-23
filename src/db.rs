@@ -106,6 +106,19 @@ impl Db {
         Ok(Self { pool })
     }
 
+    /// An isolated database for offline simulations. Each connection would
+    /// otherwise see its own independent SQLite database.
+    pub async fn in_memory() -> sqlx::Result<Self> {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect("sqlite::memory:")
+            .await?;
+        sqlx::migrate!().run(&pool).await?;
+        Ok(Self { pool })
+    }
+
     /// Stores a new token and returns its ID.
     pub async fn create_token(
         &self,

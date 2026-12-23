@@ -34,6 +34,12 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Replay a simulated incident offline, without opening the configured database
+    Demo {
+        /// Print the incident transcript instead of starting the interactive display
+        #[arg(long)]
+        plain: bool,
+    },
     /// Run the web server
     Serve {
         /// Address and port to listen on
@@ -86,12 +92,17 @@ struct UrlArgs {
 
 /// Runs one command, writing its output to `out`.
 pub async fn run(cli: Cli, out: &mut impl Write) -> anyhow::Result<()> {
-    let db = Db::open(&cli.database)
-        .await
-        .with_context(|| format!("could not open database {}", cli.database.display()))?;
+    let db = if matches!(cli.command, Command::Demo { .. }) {
+        Db::in_memory().await?
+    } else {
+        Db::open(&cli.database)
+            .await
+            .with_context(|| format!("could not open database {}", cli.database.display()))?
+    };
     let now = Timestamp::now().as_second();
 
     match cli.command {
+        Command::Demo { plain } => crate::demo::run(out, &db, plain).await?,
         Command::Serve {
             bind,
             trusted_proxies,

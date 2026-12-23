@@ -10,6 +10,28 @@ ever opened, someone is looking where they shouldn't, and you get a Discord
 alert with the time, IP address and user agent. A token can also be a Word
 document that sets off the alert when it is opened.
 
+## Try the offline demo
+
+![A rotating terminal globe follows simulated visits to Northstar’s files as the incident timeline fills in.](docs/demo.gif)
+
+```sh
+cargo run --locked -- demo
+```
+
+Follow 34 seconds of activity on a fictional company drive. Watch what
+happens when a Slack preview fetches a link three seconds before a browser
+does. Both visits count. The preview triggers an alert and the browser visit
+waits for the cooldown to end.
+
+The demo runs the real visitor classifier and alert rules against an in-memory
+SQLite database. The files, locations and visits are fictional. It never opens
+your configured database, creates documents or contacts Discord.
+
+Use a UTF-8 terminal at least 78 columns by 23 rows. Press **Space** to pause
+or resume, **← / →** to step between visits, **+ / −** to change speed,
+**R** to replay and **Q** to quit. For a plain transcript, run
+`canary-lite demo --plain`. Piping the output also selects this mode.
+
 ## Setup
 
 You need Docker with Compose, and a Discord webhook (Channel settings >
@@ -139,6 +161,7 @@ The binary does not read `.env` itself.
 | File | Contents |
 |---|---|
 | `src/cli.rs` | Commands and settings |
+| `src/demo/` | Offline scenario, globe and replay controls |
 | `src/server.rs` | The HTTP handler |
 | `src/client_ip.rs` | `X-Forwarded-For` rules |
 | `src/db.rs` | All SQL, including which alert is due next |
