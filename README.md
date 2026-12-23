@@ -1,6 +1,7 @@
 # canary-lite
 
 [![CI](https://github.com/Alameen1433/canary-lite/actions/workflows/ci.yml/badge.svg)](https://github.com/Alameen1433/canary-lite/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/Alameen1433/canary-lite?label=release)](https://github.com/Alameen1433/canary-lite/releases/latest)
 
 A minimal self-hosted canary token server, written in Rust.
 
@@ -9,6 +10,35 @@ somewhere private, such as a password file, a wiki page or a backup. If it is
 ever opened, someone is looking where they shouldn't, and you get a Discord
 alert with the time, IP address and user agent. A token can also be a Word
 document that sets off the alert when it is opened.
+
+## Download
+
+Choose the archive for your machine from the [latest release][latest].
+Download links become available when the first release is published.
+
+| Platform | Download |
+|---|---|
+| Linux x86-64 | [canary-lite-linux-x86_64.tar.gz][linux-x64] |
+| Linux ARM64 | [canary-lite-linux-arm64.tar.gz][linux-arm] |
+| macOS Apple Silicon | [canary-lite-macos-arm64.tar.gz][mac-arm] |
+| macOS Intel | [canary-lite-macos-x86_64.tar.gz][mac-x64] |
+| Windows x86-64 | [canary-lite-windows-x86_64.zip][win-x64] |
+
+Compare the archive's SHA-256 hash with [SHA256SUMS][hashes] before extracting.
+Use `sha256sum` on Linux, `shasum -a 256` on macOS or `Get-FileHash` in PowerShell.
+
+Extract the archive and open a terminal in the extracted folder. Run
+`./canary-lite --version` and `./canary-lite demo` (use `.\canary-lite.exe`
+in PowerShell). To run the server, set the [environment variables](#settings)
+in your shell and run `./canary-lite serve`. The binary does not read `.env`.
+
+[latest]: https://github.com/Alameen1433/canary-lite/releases/latest
+[linux-x64]: https://github.com/Alameen1433/canary-lite/releases/latest/download/canary-lite-linux-x86_64.tar.gz
+[linux-arm]: https://github.com/Alameen1433/canary-lite/releases/latest/download/canary-lite-linux-arm64.tar.gz
+[mac-arm]: https://github.com/Alameen1433/canary-lite/releases/latest/download/canary-lite-macos-arm64.tar.gz
+[mac-x64]: https://github.com/Alameen1433/canary-lite/releases/latest/download/canary-lite-macos-x86_64.tar.gz
+[win-x64]: https://github.com/Alameen1433/canary-lite/releases/latest/download/canary-lite-windows-x86_64.zip
+[hashes]: https://github.com/Alameen1433/canary-lite/releases/latest/download/SHA256SUMS
 
 ## Try the offline demo
 
@@ -32,7 +62,7 @@ or resume, **← / →** to step between visits, **+ / −** to change speed,
 **R** to replay and **Q** to quit. For a plain transcript, run
 `canary-lite demo --plain`. Piping the output also selects this mode.
 
-## Setup
+## Docker setup
 
 You need Docker with Compose, and a Discord webhook (Channel settings >
 Integrations > Webhooks).
@@ -170,6 +200,13 @@ The binary does not read `.env` itself.
 | `src/docx.rs`, `src/docx/` | Builds document tokens |
 | `src/token.rs` | Token secrets and notes |
 | `src/visitor.rs` | Guesses the kind of visitor |
+
+### Publishing a release
+
+Push a stable tag matching the package version in `Cargo.toml`, such as
+`v0.1.0`. The release workflow runs CI and tests each optimized binary with
+`--version` and `demo --plain`. Once all checks pass, it publishes the five
+archives, `SHA256SUMS` and generated release notes to GitHub Releases.
 
 ## Credit
 

@@ -1,0 +1,120 @@
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the tag against Cargo.toml
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Expected tag v$version, got $GITHUB_REF_NAME"
+            exit 1
+          fi
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            platform: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            platform: linux-arm64
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            platform: macos-arm64
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            platform: macos-x86_64
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            platform: windows-x86_64
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.target }}
+      PACKAGE: canary-lite-${{ matrix.platform }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target "$TARGET"
+          rustup default stable
+      - name: Use musl for native dependencies and linking
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          triple=${TARGET//-/_}
+          echo "CC_${triple}=musl-gcc" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_${triple^^}_LINKER=musl-gcc" >> "$GITHUB_ENV"
+          echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+      - name: Build and smoke-test
+        run: |
+          cargo build --locked --release --target "$TARGET"
+          bin=canary-lite
+          if [[ "$RUNNER_OS" == Windows ]]; then bin=canary-lite.exe; fi
+          mkdir "$PACKAGE"
+          cp "target/$TARGET/release/$bin" README.md LICENSE "$PACKAGE/"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            readelf -d "$PACKAGE/$bin" > dynamic.txt
+            if grep -q NEEDED dynamic.txt; then
+              echo "::error::Expected a static Linux binary"
+              exit 1
+            fi
+          fi
+          version=$("./$PACKAGE/$bin" --version)
+          [[ "v${version#canary-lite }" == "$GITHUB_REF_NAME" ]]
+          "./$PACKAGE/$bin" demo --plain
+      - name: Package Linux and macOS
+        if: runner.os != 'Windows'
+        run: tar -czf "$PACKAGE.tar.gz" "$PACKAGE"
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path $env:PACKAGE -DestinationPath "$env:PACKAGE.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.PACKAGE }}
+          path: ${{ env.PACKAGE }}.${{ runner.os == 'Windows' && 'zip' || 'tar.gz' }}
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [ci, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: canary-lite-*
+          merge-multiple: true
+          path: dist
+      - name: Generate checksums and publish
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archives=(canary-lite-*.tar.gz canary-lite-*.zip)
+          [[ ${#archives[@]} == 5 ]]
+          sha256sum "${archives[@]}" > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" "${archives[@]}" SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
