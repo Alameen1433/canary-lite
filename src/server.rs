@@ -1,5 +1,4 @@
-//! The public HTTP server. It has one behaviour: every request gets the same
-//! 404 page, and requests for an active token are also recorded.
+//! Responses depend on the requested format, never on token validity.
 
 use std::{io, net::SocketAddr, sync::Arc};
 
@@ -15,6 +14,7 @@ use tokio::net::TcpListener;
 
 use crate::{client_ip::client_ip, db::Db, token::Secret};
 
+const PIXEL: &[u8] = include_bytes!("docx/pixel.gif");
 const MAX_USER_AGENT_CHARS: usize = 256;
 const PAGE: &str = "<!doctype html><title>404 Not Found</title><h1>404 Not Found</h1>";
 
@@ -47,15 +47,20 @@ async fn handle(
     uri: Uri,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    if let Some(secret) = Secret::parse(uri.path().trim_matches('/')) {
+    let path = uri.path().trim_matches('/');
+    let image = path.strip_suffix(".gif");
+    if let Some(secret) = Secret::parse(image.unwrap_or(path)) {
         // The visitor sees the same page even if this fails.
         if let Err(error) = record(&state, peer, &secret, &headers).await {
             tracing::error!(%error, "could not record a request");
         }
     }
-    // Browsers and proxies may cache a 404, which would hide repeat visits.
+    // Cached responses would hide repeat visits.
     let no_store = [(header::CACHE_CONTROL, "no-store")];
-    (StatusCode::NOT_FOUND, no_store, Html(PAGE))
+    if image.is_some() {
+        return (no_store, [(header::CONTENT_TYPE, "image/gif")], PIXEL).into_response();
+    }
+    (StatusCode::NOT_FOUND, no_store, Html(PAGE)).into_response()
 }
 
 async fn record(

@@ -133,7 +133,7 @@ pub async fn run(cli: Cli, out: &mut impl Write) -> anyhow::Result<()> {
             let secret = Secret::generate().context("could not generate a secret")?;
             let token_url = url.base_url.token_url(&secret);
             if docx {
-                let document = docx::build(&token_url)?;
+                let document = docx::build(&format!("{token_url}.gif"))?;
                 let id = db
                     .create_token(TokenKind::Docx, &secret, &note, now)
                     .await?;
@@ -220,7 +220,16 @@ fn print_tokens(
             None => "never".to_owned(),
         };
         writeln!(out, "#{} {}", token.id, token.note)?;
-        writeln!(out, "  url       {}", base_url.token_url(&token.secret))?;
+        let suffix = if token.kind == TokenKind::Docx {
+            ".gif"
+        } else {
+            ""
+        };
+        writeln!(
+            out,
+            "  url       {}{suffix}",
+            base_url.token_url(&token.secret)
+        )?;
         let kind = match token.kind {
             TokenKind::Url => "link",
             TokenKind::Docx => "Word document",

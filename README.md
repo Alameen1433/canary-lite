@@ -83,8 +83,7 @@ docker compose exec canary canary-lite revoke 1
 ```
 
 `create` prints the URL to plant. Opening it shows an ordinary "404 Not Found"
-page, the same one as every other address on the server. Revoking a token keeps
-its history but ignores later visits.
+page. Revoking a token keeps its history but ignores later visits.
 
 Use the ID from `list` with `canary-lite hits <id>` to see every stored visit,
 newest first. Each row shows the UTC time, IP address, likely kind of visitor and
@@ -99,13 +98,18 @@ Don't paste a token URL into a chat app: its link preview may set off the token.
 docker compose exec -T canary canary-lite create --docx --note "HR folder" > salaries.docx
 ```
 
-This writes a Word document containing an almost invisible picture that has to
-be fetched from the token URL. Opening the document is enough: nobody has to
-click anything. The `-T` matters, because without it Docker may corrupt the file.
+The Word footer uses an `INCLUDEPICTURE` field and a linked image pointing to
+the same token URL. Readers that load external images can trigger an alert on
+open without a click. Every `.gif` path returns a transparent 1×1 GIF with
+caching disabled, even for revoked or unknown tokens. Older documents with
+plain URLs still record visits and receive the original 404 response.
+
+Upgrade the server before generating new documents. Keep `-T` in the Docker
+command to avoid corrupting the file.
 
 | Program | Result |
 |---|---|
-| ONLYOFFICE 10 on Linux | Alerts on opening, with no warning |
+| ONLYOFFICE 10 on Linux | Requested the footer GIF on open in a local test |
 | Microsoft Word | Not tested. Protected View is expected to block it until editing is enabled |
 | LibreOffice, Google Docs, phone previews | Not tested |
 

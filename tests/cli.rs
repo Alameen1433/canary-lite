@@ -202,17 +202,38 @@ async fn docx_links_to_its_token_without_mentioning_what_it_is() {
 
     assert!(output.status.success(), "{output:?}");
     let mut archive = zip::ZipArchive::new(Cursor::new(output.stdout)).unwrap();
+    let mut part = |name: &str| {
+        let mut xml = String::new();
+        archive
+            .by_name(name)
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        xml
+    };
+    let body = part("word/document.xml");
+    assert!(body.contains("w:footerReference"));
+    assert!(!body.contains("w:drawing"));
+    assert!(part("word/_rels/document.xml.rels").contains("Target=\"footer1.xml\""));
+    let footer = part("word/footer1.xml");
+    let links = part("word/_rels/footer1.xml.rels");
+    assert!(links.contains("TargetMode=\"External\""));
     let mut content = String::new();
     for index in 0..archive.len() {
         let mut file = archive.by_index(index).unwrap();
         file.read_to_string(&mut content).unwrap();
     }
-    let secret = content
+    let secret = links
         .split("https://example.com/")
         .nth(1)
-        .and_then(|rest| Secret::parse(rest.split('"').next()?))
+        .and_then(|rest| Secret::parse(rest.split('"').next()?.strip_suffix(".gif")?))
         .expect("the document should link to a token URL");
     let db = Db::open(&path).await.unwrap();
+    let url = format!("https://example.com/{}.gif", secret.expose());
+    assert!(footer.contains(&format!(r#"INCLUDEPICTURE "{url}" \d"#)));
+    assert!(footer.contains(r#"r:link="rId1""#));
+    let listed = canary(&path, &["list"]);
+    assert!(String::from_utf8(listed.stdout).unwrap().contains(&url));
     assert!(db.find_active_token(&secret).await.unwrap().is_some());
     assert_eq!(db.list_tokens().await.unwrap()[0].kind, TokenKind::Docx);
     assert!(!content.to_lowercase().contains("canary"));

@@ -179,3 +179,31 @@ async fn logs_never_contain_secrets_or_paths() {
         assert!(!line.contains("webhook-secret"), "{line}");
     }
 }
+
+#[tokio::test]
+async fn document_pixel_is_identical_before_and_after_revocation() {
+    let server = TestServer::start().await;
+    let secret = Secret::generate().unwrap();
+    let note = "document".parse().unwrap();
+    let id = server
+        .db
+        .create_token(TokenKind::Docx, &secret, &note, 0)
+        .await
+        .unwrap();
+    let client = Client::new();
+    let url = server.url(&secret);
+    // Older documents still use the bare URL.
+    assert_eq!(client.get(&url).send().await.unwrap().status(), 404);
+    for path in [&url, &url, &server.url(&Secret::generate().unwrap())] {
+        let response = client.get(format!("{path}.gif")).send().await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["content-type"], "image/gif");
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        assert_eq!(
+            response.bytes().await.unwrap().as_ref(),
+            include_bytes!("../src/docx/pixel.gif")
+        );
+        server.db.revoke_token(id, 1).await.unwrap();
+    }
+    assert_eq!(server.hits().await.len(), 2);
+}
